@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"testing"
 
@@ -2072,6 +2073,271 @@ func TestGetNode(t *testing.T) {
 				fmt.Println(got[0].Schema)
 				fmt.Println(tt.wantTreeNodes[0].Schema)
 				t.Fatalf("did not get expected result, %v", err)
+			}
+		})
+	}
+}
+
+type int64KeyListElem struct {
+	Key *int64  `path:"key"`
+	Val *string `path:"val"`
+}
+
+func (l *int64KeyListElem) ΛListKeyMap() (map[string]any, error) {
+	if l.Key == nil {
+		return nil, fmt.Errorf("nil value for key Key")
+	}
+	return map[string]any{
+		"key": *l.Key,
+	}, nil
+}
+
+func (*int64KeyListElem) IsYANGGoStruct() {}
+
+type multiInt64Key struct {
+	Key1 int64
+	Key2 string
+}
+
+type multiInt64KeyListElem struct {
+	Key1 *int64  `path:"key1"`
+	Key2 *string `path:"key2"`
+	Val  *string `path:"val"`
+}
+
+func (l *multiInt64KeyListElem) ΛListKeyMap() (map[string]any, error) {
+	if l.Key1 == nil || l.Key2 == nil {
+		return nil, fmt.Errorf("nil value for key")
+	}
+	return map[string]any{
+		"key1": *l.Key1,
+		"key2": *l.Key2,
+	}, nil
+}
+
+func (*multiInt64KeyListElem) IsYANGGoStruct() {}
+
+type unionInt64KeyListElem struct {
+	Key testutil.TestUnion `path:"key"`
+	Val *string            `path:"val"`
+}
+
+func (l *unionInt64KeyListElem) ΛListKeyMap() (map[string]any, error) {
+	return map[string]any{
+		"key": l.Key,
+	}, nil
+}
+
+func (*unionInt64KeyListElem) IsYANGGoStruct() {}
+
+type int64KeyRoot struct {
+	List      map[int64]*int64KeyListElem                   `path:"list"`
+	MultiList map[multiInt64Key]*multiInt64KeyListElem      `path:"multi-list"`
+	UnionList map[testutil.TestUnion]*unionInt64KeyListElem `path:"union-list"`
+}
+
+func (*int64KeyRoot) IsYANGGoStruct() {}
+
+// TestGetNodeInt64Key verifies GetNode traversal on lists with int64 keys
+// across single-key exact/wildcard/partial lookups, multi-key wildcard lookups,
+// and union keys holding int64 values.
+func TestGetNodeInt64Key(t *testing.T) {
+	rootSchema := &yang.Entry{
+		Name: "root",
+		Kind: yang.DirectoryEntry,
+		Dir: map[string]*yang.Entry{
+			"list": {
+				Name:     "list",
+				Kind:     yang.DirectoryEntry,
+				ListAttr: yang.NewDefaultListAttr(),
+				Key:      "key",
+				Dir: map[string]*yang.Entry{
+					"key": {
+						Name: "key",
+						Kind: yang.LeafEntry,
+						Type: &yang.YangType{Kind: yang.Yint64},
+					},
+					"val": {
+						Name: "val",
+						Kind: yang.LeafEntry,
+						Type: &yang.YangType{Kind: yang.Ystring},
+					},
+				},
+			},
+			"multi-list": {
+				Name:     "multi-list",
+				Kind:     yang.DirectoryEntry,
+				ListAttr: yang.NewDefaultListAttr(),
+				Key:      "key1 key2",
+				Dir: map[string]*yang.Entry{
+					"key1": {
+						Name: "key1",
+						Kind: yang.LeafEntry,
+						Type: &yang.YangType{Kind: yang.Yint64},
+					},
+					"key2": {
+						Name: "key2",
+						Kind: yang.LeafEntry,
+						Type: &yang.YangType{Kind: yang.Ystring},
+					},
+					"val": {
+						Name: "val",
+						Kind: yang.LeafEntry,
+						Type: &yang.YangType{Kind: yang.Ystring},
+					},
+				},
+			},
+			"union-list": {
+				Name:     "union-list",
+				Kind:     yang.DirectoryEntry,
+				ListAttr: yang.NewDefaultListAttr(),
+				Key:      "key",
+				Dir: map[string]*yang.Entry{
+					"key": {
+						Name: "key",
+						Kind: yang.LeafEntry,
+						Type: &yang.YangType{
+							Kind: yang.Yunion,
+							Type: []*yang.YangType{
+								{Kind: yang.Yint64},
+								{Kind: yang.Ystring},
+							},
+						},
+					},
+					"val": {
+						Name: "val",
+						Kind: yang.LeafEntry,
+						Type: &yang.YangType{Kind: yang.Ystring},
+					},
+				},
+			},
+		},
+	}
+	addParents(rootSchema)
+
+	listSchema := rootSchema.Dir["list"]
+	multiListSchema := rootSchema.Dir["multi-list"]
+	unionListSchema := rootSchema.Dir["union-list"]
+
+	data := &int64KeyRoot{
+		List: map[int64]*int64KeyListElem{
+			math.MinInt64: {Key: ygot.Int64(math.MinInt64), Val: ygot.String("min")},
+			-42:           {Key: ygot.Int64(-42), Val: ygot.String("neg")},
+			0:             {Key: ygot.Int64(0), Val: ygot.String("zero")},
+			math.MaxInt64: {Key: ygot.Int64(math.MaxInt64), Val: ygot.String("max")},
+		},
+		MultiList: map[multiInt64Key]*multiInt64KeyListElem{
+			{Key1: -42, Key2: "a"}: {Key1: ygot.Int64(-42), Key2: ygot.String("a"), Val: ygot.String("first")},
+			{Key1: -42, Key2: "b"}: {Key1: ygot.Int64(-42), Key2: ygot.String("b"), Val: ygot.String("second")},
+		},
+		UnionList: map[testutil.TestUnion]*unionInt64KeyListElem{
+			testutil.UnionInt64(math.MinInt64): {Key: testutil.UnionInt64(math.MinInt64), Val: ygot.String("umin")},
+			testutil.UnionInt64(-42):           {Key: testutil.UnionInt64(-42), Val: ygot.String("uneg")},
+		},
+	}
+
+	tests := []struct {
+		desc          string
+		inPath        *gpb.Path
+		inArgs        []GetNodeOpt
+		wantTreeNodes []*TreeNode
+	}{{
+		desc:   "single-key int64 exact lookup",
+		inPath: mustPath("/list[key=-42]"),
+		wantTreeNodes: []*TreeNode{{
+			Data:   data.List[-42],
+			Schema: listSchema,
+			Path:   mustPath("/list[key=-42]"),
+		}},
+	}, {
+		desc:   "single-key int64 min boundary exact lookup",
+		inPath: mustPath("/list[key=-9223372036854775808]"),
+		wantTreeNodes: []*TreeNode{{
+			Data:   data.List[math.MinInt64],
+			Schema: listSchema,
+			Path:   mustPath("/list[key=-9223372036854775808]"),
+		}},
+	}, {
+		desc:   "single-key int64 wildcard lookup",
+		inPath: mustPath("/list[key=*]"),
+		inArgs: []GetNodeOpt{&GetHandleWildcards{}},
+		wantTreeNodes: []*TreeNode{{
+			Data:   data.List[math.MinInt64],
+			Schema: listSchema,
+			Path:   mustPath("/list[key=-9223372036854775808]"),
+		}, {
+			Data:   data.List[-42],
+			Schema: listSchema,
+			Path:   mustPath("/list[key=-42]"),
+		}, {
+			Data:   data.List[0],
+			Schema: listSchema,
+			Path:   mustPath("/list[key=0]"),
+		}, {
+			Data:   data.List[math.MaxInt64],
+			Schema: listSchema,
+			Path:   mustPath("/list[key=9223372036854775807]"),
+		}},
+	}, {
+		desc:   "single-key int64 partial key lookup",
+		inPath: mustPath("/list"),
+		inArgs: []GetNodeOpt{&GetPartialKeyMatch{}},
+		wantTreeNodes: []*TreeNode{{
+			Data:   data.List[math.MinInt64],
+			Schema: listSchema,
+			Path:   mustPath("/list[key=-9223372036854775808]"),
+		}, {
+			Data:   data.List[-42],
+			Schema: listSchema,
+			Path:   mustPath("/list[key=-42]"),
+		}, {
+			Data:   data.List[0],
+			Schema: listSchema,
+			Path:   mustPath("/list[key=0]"),
+		}, {
+			Data:   data.List[math.MaxInt64],
+			Schema: listSchema,
+			Path:   mustPath("/list[key=9223372036854775807]"),
+		}},
+	}, {
+		desc:   "multi-key int64 wildcard lookup",
+		inPath: mustPath("/multi-list[key1=-42][key2=*]"),
+		inArgs: []GetNodeOpt{&GetHandleWildcards{}},
+		wantTreeNodes: []*TreeNode{{
+			Data:   data.MultiList[multiInt64Key{Key1: -42, Key2: "a"}],
+			Schema: multiListSchema,
+			Path:   mustPath("/multi-list[key1=-42][key2=a]"),
+		}, {
+			Data:   data.MultiList[multiInt64Key{Key1: -42, Key2: "b"}],
+			Schema: multiListSchema,
+			Path:   mustPath("/multi-list[key1=-42][key2=b]"),
+		}},
+	}, {
+		desc:   "union key with int64 exact lookup",
+		inPath: mustPath("/union-list[key=-42]"),
+		wantTreeNodes: []*TreeNode{{
+			Data:   data.UnionList[testutil.UnionInt64(-42)],
+			Schema: unionListSchema,
+			Path:   mustPath("/union-list[key=-42]"),
+		}},
+	}, {
+		desc:   "union key with min int64 exact lookup",
+		inPath: mustPath("/union-list[key=-9223372036854775808]"),
+		wantTreeNodes: []*TreeNode{{
+			Data:   data.UnionList[testutil.UnionInt64(math.MinInt64)],
+			Schema: unionListSchema,
+			Path:   mustPath("/union-list[key=-9223372036854775808]"),
+		}},
+	}}
+
+	for _, tt := range tests {
+		t.Run(tt.desc, func(t *testing.T) {
+			got, err := GetNode(rootSchema, data, tt.inPath, tt.inArgs...)
+			if err != nil {
+				t.Fatalf("GetNode(%v) unexpected error: %v", tt.inPath, err)
+			}
+			if err := treeNodesEqual(got, tt.wantTreeNodes); err != nil {
+				t.Fatalf("GetNode(%v) did not get expected result: %v", tt.inPath, err)
 			}
 		})
 	}
