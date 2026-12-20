@@ -195,7 +195,7 @@ func SchemaEntryPathNoChoiceCase(elem *yang.Entry) []*yang.Entry {
 // are considered. It returns nil if no node matches the path.
 func FirstChild(schema *yang.Entry, path []string) *yang.Entry {
 	path = stripModulePrefixes(path)
-	entries := FindFirstNonChoiceOrCase(schema)
+	entries := memoFirstNonChoiceOrCase(schema)
 
 	for _, e := range entries {
 		m := firstMatching(e, path)

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"reflect"
 	"strings"
+	"sync"
 
 	"github.com/openconfig/goyang/pkg/yang"
 )
@@ -417,6 +418,38 @@ func FindFirstNonChoiceOrCase(e *yang.Entry) map[string]*yang.Entry {
 		addToEntryMap(m, findFirstNonChoiceOrCaseInternal(ch))
 	}
 	return m
+}
+
+// firstNonChoiceOrCaseMemo caches the result of memoFirstNonChoiceOrCase,
+// keyed by the identity of an entry's Dir map.
+var firstNonChoiceOrCaseMemo sync.Map
+
+type firstNonChoiceOrCaseMemoEntry struct {
+	children int // len(Dir) when m was built.
+	m        map[string]*yang.Entry
+}
+
+// memoFirstNonChoiceOrCase returns FindFirstNonChoiceOrCase(e), computing it
+// once per Dir map. The result is shared between calls, so callers must not
+// modify it. The cache assumes the children of an entry are not replaced
+// after the schema is built; it recomputes if their number changes.
+//
+// The key is the Dir map rather than the entry because the result depends
+// only on the children, and ytypes and Walk make shallow copies of list
+// entries that share their Dir.
+func memoFirstNonChoiceOrCase(e *yang.Entry) map[string]*yang.Entry {
+	if len(e.Dir) == 0 {
+		return nil
+	}
+	k := reflect.ValueOf(e.Dir).UnsafePointer()
+	if v, ok := firstNonChoiceOrCaseMemo.Load(k); ok {
+		if c := v.(*firstNonChoiceOrCaseMemoEntry); c.children == len(e.Dir) {
+			return c.m
+		}
+	}
+	c := &firstNonChoiceOrCaseMemoEntry{children: len(e.Dir), m: FindFirstNonChoiceOrCase(e)}
+	firstNonChoiceOrCaseMemo.Store(k, c)
+	return c.m
 }
 
 // findFirstNonChoiceOrCaseInternal is an internal part of
