@@ -208,6 +208,9 @@ func TrimGNMIPathElemPrefixKeyAware(path, prefix *gpb.Path) *gpb.Path {
 
 // FindPathElemPrefix finds the longest common prefix of the paths specified.
 func FindPathElemPrefix(paths []*gpb.Path) *gpb.Path {
+	if len(paths) == 0 {
+		return nil
+	}
 	var prefix *gpb.Path
 	i := 0
 	for {
