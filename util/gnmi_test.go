@@ -1138,6 +1138,9 @@ func TestFindPathElemPrefix(t *testing.T) {
 		inPaths []*gpb.Path
 		want    *gpb.Path
 	}{{
+		name:    "empty paths",
+		inPaths: []*gpb.Path{},
+	}, {
 		name: "no common prefix",
 		inPaths: []*gpb.Path{
 			pathNoKeysToGNMIPath("one/two"),
