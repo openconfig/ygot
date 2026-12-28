@@ -18,6 +18,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"math"
 	"reflect"
 	"testing"
 
@@ -3785,6 +3786,26 @@ func TestKeyValueAsString(t *testing.T) {
 			want: "-42",
 		},
 		{
+			i:    int64(0),
+			want: "0",
+		},
+		{
+			i:    int64(42),
+			want: "42",
+		},
+		{
+			i:    int64(-42),
+			want: "-42",
+		},
+		{
+			i:    int64(math.MinInt64),
+			want: "-9223372036854775808",
+		},
+		{
+			i:    int64(math.MaxInt64),
+			want: "9223372036854775807",
+		},
+		{
 			i:    string("42"),
 			want: "42",
 		},
@@ -3835,6 +3856,14 @@ func TestKeyValueAsString(t *testing.T) {
 		{
 			i:    testutil.UnionInt8(-5),
 			want: "-5",
+		},
+		{
+			i:    testutil.UnionInt64(-42),
+			want: "-42",
+		},
+		{
+			i:    &renderExampleUnionInt64{42},
+			want: "42",
 		},
 		{
 			i:    testutil.UnionUint64(42),
