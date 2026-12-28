@@ -529,7 +529,7 @@ func childSchema(schema *yang.Entry, f reflect.StructField, preferShadowPath boo
 		// 1 are eligible for this matching.
 		return nil, nil
 	}
-	entries := FindFirstNonChoiceOrCase(schema)
+	entries := memoFirstNonChoiceOrCase(schema)
 
 	DbgSchema("checking for %s against non choice/case entries: %v\n", p[0], stringMapKeys(entries))
 	for path, entry := range entries {

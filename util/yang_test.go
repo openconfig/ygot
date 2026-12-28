@@ -15,7 +15,9 @@
 package util
 
 import (
+	"fmt"
 	"reflect"
+	"sync"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -2071,4 +2073,95 @@ func TestListKeyFieldsMap(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestMemoFirstNonChoiceOrCase(t *testing.T) {
+	parent := &yang.Entry{Name: "parent"}
+	leaf := func(name string) *yang.Entry { return &yang.Entry{Name: name, Parent: parent} }
+	e := &yang.Entry{
+		Name: "parent",
+		Dir: map[string]*yang.Entry{
+			"a": leaf("a"),
+			"choice": {
+				Name: "choice",
+				Kind: yang.ChoiceEntry,
+				Dir: map[string]*yang.Entry{
+					"case": {
+						Name: "case",
+						Kind: yang.CaseEntry,
+						Dir:  map[string]*yang.Entry{"b": leaf("b")},
+					},
+				},
+			},
+		},
+	}
+	e.Dir["choice"].Parent = e
+
+	same := func(got, want map[string]*yang.Entry) bool {
+		if len(got) != len(want) {
+			return false
+		}
+		for k, v := range want {
+			if got[k] != v {
+				return false
+			}
+		}
+		return true
+	}
+
+	got := memoFirstNonChoiceOrCase(e)
+	if want := FindFirstNonChoiceOrCase(e); !same(got, want) {
+		t.Fatalf("memoFirstNonChoiceOrCase: got %v, want %v", got, want)
+	}
+	if again := memoFirstNonChoiceOrCase(e); reflect.ValueOf(again).Pointer() != reflect.ValueOf(got).Pointer() {
+		t.Errorf("second call did not return the memoized map")
+	}
+
+	// A shallow copy shares Dir, and so shares the memoized result.
+	cp := *e
+	if c := memoFirstNonChoiceOrCase(&cp); reflect.ValueOf(c).Pointer() != reflect.ValueOf(got).Pointer() {
+		t.Errorf("copy of entry with shared Dir did not share the memoized map")
+	}
+
+	// A changed child count is not served from the memo.
+	e.Dir["c"] = leaf("c")
+	got = memoFirstNonChoiceOrCase(e)
+	if want := FindFirstNonChoiceOrCase(e); !same(got, want) || len(got) != 3 {
+		t.Errorf("after adding a child: got %v, want %v", got, want)
+	}
+
+	if got := memoFirstNonChoiceOrCase(&yang.Entry{Name: "empty"}); len(got) != 0 {
+		t.Errorf("entry without children: got %v, want empty", got)
+	}
+
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if got := memoFirstNonChoiceOrCase(e); len(got) != 3 {
+				t.Errorf("concurrent call: got %d entries, want 3", len(got))
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func BenchmarkFirstNonChoiceOrCase(b *testing.B) {
+	parent := &yang.Entry{Name: "parent"}
+	e := &yang.Entry{Name: "parent", Dir: map[string]*yang.Entry{}}
+	for i := 0; i < 50; i++ {
+		name := fmt.Sprintf("leaf-%d", i)
+		e.Dir[name] = &yang.Entry{Name: name, Parent: parent}
+	}
+	b.Run("FindFirstNonChoiceOrCase", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			FindFirstNonChoiceOrCase(e)
+		}
+	})
+	b.Run("memoFirstNonChoiceOrCase", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			memoFirstNonChoiceOrCase(e)
+		}
+	})
 }

@@ -885,3 +885,47 @@ func TestValidateRestrictionsWithinUnion(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// BenchmarkUnmarshalValidate measures unmarshalling and validating a
+// device configuration of realistic size.
+func BenchmarkUnmarshalValidate(b *testing.B) {
+	d := &oc.Device{}
+	for i := 0; i < 200; i++ {
+		intf := d.GetOrCreateInterface(fmt.Sprintf("eth%d", i))
+		intf.Description = ygot.String(fmt.Sprintf("interface %d", i))
+		intf.Mtu = ygot.Uint16(9000)
+		for j := 0; j < 5; j++ {
+			sub := intf.GetOrCreateSubinterface(uint32(j))
+			sub.Description = ygot.String(fmt.Sprintf("subinterface %d.%d", i, j))
+			sub.GetOrCreateIpv4().GetOrCreateAddress(fmt.Sprintf("10.%d.%d.1", i, j)).PrefixLength = ygot.Uint8(24)
+		}
+	}
+	bgp := d.GetOrCreateNetworkInstance("DEFAULT").GetOrCreateProtocol(oc.PolicyTypes_INSTALL_PROTOCOL_TYPE_BGP, "BGP").GetOrCreateBgp()
+	bgp.GetOrCreateGlobal().As = ygot.Uint32(65000)
+	for i := 0; i < 200; i++ {
+		n := bgp.GetOrCreateNeighbor(fmt.Sprintf("192.0.%d.%d", i/250, i%250+1))
+		n.PeerAs = ygot.Uint32(65001 + uint32(i))
+		n.Description = ygot.String(fmt.Sprintf("neighbor %d", i))
+		n.GetOrCreateAfiSafi(oc.BgpTypes_AFI_SAFI_TYPE_IPV4_UNICAST).Enabled = ygot.Bool(true)
+	}
+	set := d.GetOrCreateAcl().GetOrCreateAclSet("acl", oc.Acl_ACL_TYPE_ACL_IPV4)
+	for i := 1; i <= 300; i++ {
+		e := set.GetOrCreateAclEntry(uint32(i))
+		e.GetOrCreateIpv4().SourceAddress = ygot.String(fmt.Sprintf("10.%d.%d.0/24", i/250, i%250))
+		e.GetOrCreateActions().ForwardingAction = oc.Acl_FORWARDING_ACTION_ACCEPT
+	}
+	js, err := ygot.EmitJSON(d, &ygot.EmitJSONConfig{Format: ygot.RFC7951})
+	if err != nil {
+		b.Fatalf("ygot.EmitJSON: %v", err)
+	}
+
+	for b.Loop() {
+		dev := &oc.Device{}
+		if err := oc.Unmarshal([]byte(js), dev); err != nil {
+			b.Fatalf("oc.Unmarshal: %v", err)
+		}
+		if err := dev.Validate(); err != nil {
+			b.Fatalf("Validate: %v", err)
+		}
+	}
+}
